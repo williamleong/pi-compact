@@ -1,0 +1,39 @@
+{
+  "name": "pi-compact",
+  "version": "0.1.0",
+  "description": "Pi package that schedules future context compactions by rule.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "William Leong",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "compaction",
+    "extension",
+    "skill"
+  ],
+  "homepage": "https://github.com/williamleong/pi-compact#readme",
+  "bugs": {
+    "url": "https://github.com/williamleong/pi-compact/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/williamleong/pi-compact.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "check": "node --check extensions/pi-compact/core.js && node --check extensions/pi-compact/index.js"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": ["./extensions"],
+    "skills": ["./skills"]
+  }
+}
