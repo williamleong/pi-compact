@@ -17,6 +17,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
       - name: Syntax check
         run: npm run check
 

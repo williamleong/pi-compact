@@ -1,15 +1,6 @@
 # pi-compact
 
-`pi-compact` is a Pi package for scheduling future context compactions by rule.
-
-Instead of only compacting immediately, it lets Pi compact:
-
-- after this task
-- after N turns
-- when context usage crosses a threshold
-- after `agent_end`
-- after `turn_end`
-- after a specific tool call
+`pi-compact` lets an agent trigger Pi’s built-in context compaction after the user authorizes it. It provides a minimal tool for the mechanism and a skill for safe-use policy.
 
 ## Install
 
@@ -25,57 +16,52 @@ Then reload Pi:
 
 ## What it adds
 
-- tool: `compact_control`
-- commands:
-  - `/compact-after <when>`
-  - `/compact-rules`
-  - `/compact-clear [id|all]`
+- tool: `compact_context`
 - skill: `pi-compact`
+
+The tool invokes Pi’s compaction function and accepts optional instructions for the generated summary. The skill tells the agent when it may use the tool.
+
+## Authorization
+
+The agent may compact only after:
+
+- a direct request from the user;
+- the user’s explicit approval of an agent proposal; or
+- a standing authorization with clear boundaries.
+
+A direct request or approval authorizes one compaction by default. A standing authorization can cover repeated compactions during the current session, such as:
+
+> For this session, compact between discrete tasks.
+
+The policy is advisory and does not add a redundant confirmation dialog. If authorization is unclear, the agent should ask before calling the tool.
 
 ## Examples
 
-Natural language:
+Direct request:
 
-- `compact after this task`
-- `compact after 3 turns`
-- `compact when context > 80%`
-- `compact after tool bash`
-- `what compact rules are active?`
-- `clear compact rule 2`
+> Compact now and preserve the current implementation decisions.
 
-Direct commands:
+Proposal and approval:
 
-```text
-/compact-after this task
-/compact-after 2 turns
-/compact-after context > 75%
-/compact-after tool read
-/compact-rules
-/compact-clear 1
-/compact-clear all
-```
+> **Agent:** We finished the migration and the context is large. Would you like me to compact before the next task?
+>
+> **User:** Yes.
 
-## Supported schedules
+Standing authorization:
 
-- `this task`
-- `this turn`
-- `N turns`
-- `context > N%`
-- `agent_end`
-- `turn_end`
-- `tool <name>`
+> For this session, compact between discrete tasks and preserve unresolved issues.
 
-## Rule behavior
+## Safe behavior
 
-- `this task`, `this turn`, `agent_end`, `turn_end`, and `tool <name>` are one-shot rules.
-- `N turns` counts down at each `turn_end` and fires once.
-- `context > N%` remains active until cleared.
-- tool-triggered rules are armed when the tool is observed, then compact safely at `turn_end`.
-- compaction runs at safe checkpoints rather than in the middle of a tool execution.
+The agent should call `compact_context` as a final, standalone action at a completed task boundary. It should finish active edits, commands, tests, and other tools first.
+
+The tool prevents overlapping compactions and reports start, completion, and failure through Pi’s UI when available. It does not retry automatically.
+
+## Compaction and history
+
+Compaction is lossy: Pi summarizes older context while retaining recent messages. The full session history remains in Pi’s JSONL session file and can still be revisited with `/tree`.
 
 ## Development
-
-Useful checks:
 
 ```bash
 npm run check

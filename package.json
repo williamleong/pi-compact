@@ -1,7 +1,7 @@
 {
   "name": "pi-compact",
   "version": "0.1.0",
-  "description": "Pi package that schedules future context compactions by rule.",
+  "description": "Pi package for user-authorized context compaction through an agent tool and policy skill.",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,14 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "pi": {
-    "extensions": ["./extensions"],
-    "skills": ["./skills"]
+    "extensions": [
+      "./extensions"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "^0.82.1"
   }
 }
