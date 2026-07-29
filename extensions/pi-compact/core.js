@@ -1,5 +1,7 @@
 export function registerCompactContext(pi, parameters) {
-  const continueAfterCompaction = () => {
+  let continuationPending = false;
+
+  const sendContinuation = () => {
     pi.sendMessage(
       {
         customType: "pi-compact-continuation",
@@ -10,6 +12,20 @@ export function registerCompactContext(pi, parameters) {
       { deliverAs: "followUp", triggerTurn: true },
     );
   };
+
+  const continueAfterCompaction = (ctx) => {
+    if (ctx.isIdle()) {
+      sendContinuation();
+      return;
+    }
+    continuationPending = true;
+  };
+
+  pi.on("agent_settled", () => {
+    if (!continuationPending) return;
+    continuationPending = false;
+    sendContinuation();
+  });
 
   pi.registerTool(createCompactContextTool(parameters, continueAfterCompaction));
 }
@@ -50,7 +66,7 @@ export function createCompactContextTool(parameters, continueAfterCompaction = (
           onComplete: () => {
             compactionInFlight = false;
             notify(ctx, "Compaction completed.");
-            continueAfterCompaction();
+            continueAfterCompaction(ctx);
           },
           onError: (error) => {
             compactionInFlight = false;

@@ -29,13 +29,14 @@ test("builds the user-authorized compact_context tool", () => {
   assert.ok(tool.promptGuidelines.some((line) => /safe task boundary/i.test(line)));
 });
 
-test("registers exactly one compact_context tool and no obsolete runtime surfaces", () => {
+test("registers exactly one compact_context tool and its settled lifecycle hook", () => {
   const tools = [];
+  const handlers = [];
   const forbidden = (surface) => () => assert.fail(`${surface} must not be registered`);
   const pi = {
     registerTool: (tool) => tools.push(tool),
     registerCommand: forbidden("commands"),
-    on: forbidden("event hooks"),
+    on: (event, handler) => handlers.push([event, handler]),
     appendEntry: forbidden("persisted state"),
   };
 
@@ -45,24 +46,48 @@ test("registers exactly one compact_context tool and no obsolete runtime surface
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
+  assert.deepEqual(handlers.map(([event]) => event), ["agent_settled"]);
 });
 
-test("schedules an autonomous follow-up turn after compaction completes", async () => {
+test("waits for the terminating agent turn to settle before continuing", async () => {
   const tools = [];
   const messages = [];
+  const handlers = new Map();
   piCompactExtension({
     registerTool: (tool) => tools.push(tool),
+    on: (event, handler) => handlers.set(event, handler),
     sendMessage: (...args) => messages.push(args),
   });
   const calls = [];
   const { ctx } = createContext({ compact: (options) => calls.push(options) });
+  ctx.isIdle = () => false;
+
+  await tools[0].execute("call-1", {}, undefined, undefined, ctx);
+  calls[0].onComplete();
+  assert.equal(messages.length, 0);
+
+  await handlers.get("agent_settled")();
+  assert.equal(messages.length, 1);
+  assert.match(messages[0][0].content, /compaction completed/i);
+  assert.deepEqual(messages[0][1], { deliverAs: "followUp", triggerTurn: true });
+});
+
+test("continues immediately when compaction finishes after the agent settled", async () => {
+  const tools = [];
+  const messages = [];
+  piCompactExtension({
+    registerTool: (tool) => tools.push(tool),
+    on: () => {},
+    sendMessage: (...args) => messages.push(args),
+  });
+  const calls = [];
+  const { ctx } = createContext({ compact: (options) => calls.push(options) });
+  ctx.isIdle = () => true;
 
   await tools[0].execute("call-1", {}, undefined, undefined, ctx);
   calls[0].onComplete();
 
   assert.equal(messages.length, 1);
-  assert.match(messages[0][0].content, /compaction completed/i);
-  assert.deepEqual(messages[0][1], { deliverAs: "followUp", triggerTurn: true });
 });
 
 test("forwards custom instructions unchanged and reports lifecycle notifications", async () => {
