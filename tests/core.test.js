@@ -47,6 +47,24 @@ test("registers exactly one compact_context tool and no obsolete runtime surface
   assert.equal(tools[0].parameters.required, undefined);
 });
 
+test("schedules an autonomous follow-up turn after compaction completes", async () => {
+  const tools = [];
+  const messages = [];
+  piCompactExtension({
+    registerTool: (tool) => tools.push(tool),
+    sendMessage: (...args) => messages.push(args),
+  });
+  const calls = [];
+  const { ctx } = createContext({ compact: (options) => calls.push(options) });
+
+  await tools[0].execute("call-1", {}, undefined, undefined, ctx);
+  calls[0].onComplete();
+
+  assert.equal(messages.length, 1);
+  assert.match(messages[0][0].content, /compaction completed/i);
+  assert.deepEqual(messages[0][1], { deliverAs: "followUp", triggerTurn: true });
+});
+
 test("forwards custom instructions unchanged and reports lifecycle notifications", async () => {
   const calls = [];
   const { ctx, notifications } = createContext({

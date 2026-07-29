@@ -1,8 +1,20 @@
 export function registerCompactContext(pi, parameters) {
-  pi.registerTool(createCompactContextTool(parameters));
+  const continueAfterCompaction = () => {
+    pi.sendMessage(
+      {
+        customType: "pi-compact-continuation",
+        content:
+          "Compaction completed successfully. Continue autonomously from the preserved summary and address any pending user request; if none remains, briefly confirm completion.",
+        display: false,
+      },
+      { deliverAs: "followUp", triggerTurn: true },
+    );
+  };
+
+  pi.registerTool(createCompactContextTool(parameters, continueAfterCompaction));
 }
 
-export function createCompactContextTool(parameters) {
+export function createCompactContextTool(parameters, continueAfterCompaction = () => {}) {
   let compactionInFlight = false;
 
   const notify = (ctx, text, level = "info") => {
@@ -38,6 +50,7 @@ export function createCompactContextTool(parameters) {
           onComplete: () => {
             compactionInFlight = false;
             notify(ctx, "Compaction completed.");
+            continueAfterCompaction();
           },
           onError: (error) => {
             compactionInFlight = false;
