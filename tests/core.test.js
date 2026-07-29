@@ -29,7 +29,7 @@ test("builds the user-authorized compact_context tool", () => {
   assert.ok(tool.promptGuidelines.some((line) => /safe task boundary/i.test(line)));
 });
 
-test("registers exactly one compact_context tool and its settled lifecycle hook", () => {
+test("registers exactly one compact_context tool and its compaction lifecycle hooks", () => {
   const tools = [];
   const handlers = [];
   const forbidden = (surface) => () => assert.fail(`${surface} must not be registered`);
@@ -46,7 +46,7 @@ test("registers exactly one compact_context tool and its settled lifecycle hook"
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
-  assert.deepEqual(handlers.map(([event]) => event), ["agent_settled"]);
+  assert.deepEqual(handlers.map(([event]) => event), ["session_compact", "agent_settled"]);
 });
 
 test("waits for the terminating agent turn to settle before continuing", async () => {
@@ -63,21 +63,53 @@ test("waits for the terminating agent turn to settle before continuing", async (
   ctx.isIdle = () => false;
 
   await tools[0].execute("call-1", {}, undefined, undefined, ctx);
-  calls[0].onComplete();
+  assert.equal(typeof handlers.get("session_compact"), "function");
+  await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
+  calls[0].onError(new Error("Already compacted"));
   assert.equal(messages.length, 0);
 
+  await handlers.get("agent_settled")();
   await handlers.get("agent_settled")();
   assert.equal(messages.length, 1);
   assert.match(messages[0][0].content, /compaction completed/i);
   assert.deepEqual(messages[0][1], { deliverAs: "followUp", triggerTurn: true });
 });
 
-test("continues immediately when compaction finishes after the agent settled", async () => {
+test("continues once when automatic compaction wins the manual race", async () => {
   const tools = [];
   const messages = [];
+  const handlers = new Map();
   piCompactExtension({
     registerTool: (tool) => tools.push(tool),
-    on: () => {},
+    on: (event, handler) => handlers.set(event, handler),
+    sendMessage: (...args) => messages.push(args),
+  });
+  const calls = [];
+  const { ctx, notifications } = createContext({
+    compact: (options) => calls.push(options),
+  });
+  ctx.isIdle = () => true;
+
+  await tools[0].execute("call-1", {}, undefined, undefined, ctx);
+  assert.equal(typeof handlers.get("session_compact"), "function");
+  await handlers.get("session_compact")({ reason: "threshold", willRetry: false }, ctx);
+  calls[0].onError(new Error("Already compacted"));
+  await handlers.get("session_compact")({ reason: "threshold", willRetry: false }, ctx);
+  await handlers.get("agent_settled")();
+
+  assert.equal(messages.length, 1);
+  assert.match(messages[0][0].content, /compaction completed/i);
+  assert.ok(notifications.some(([text]) => text === "Compaction completed."));
+  assert.equal(notifications.some(([text]) => /failed/i.test(text)), false);
+});
+
+test("does not overwrite an unresolved continuation request", async () => {
+  const tools = [];
+  const messages = [];
+  const handlers = new Map();
+  piCompactExtension({
+    registerTool: (tool) => tools.push(tool),
+    on: (event, handler) => handlers.set(event, handler),
     sendMessage: (...args) => messages.push(args),
   });
   const calls = [];
@@ -86,8 +118,38 @@ test("continues immediately when compaction finishes after the agent settled", a
 
   await tools[0].execute("call-1", {}, undefined, undefined, ctx);
   calls[0].onComplete();
+  const blocked = await tools[0].execute("call-2", {}, undefined, undefined, ctx);
 
+  assert.equal(calls.length, 1);
+  assert.deepEqual(blocked.details, { started: false, reason: "continuation_pending" });
+
+  await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
   assert.equal(messages.length, 1);
+});
+
+test("clears a genuine failed request before the next compaction", async () => {
+  const tools = [];
+  const messages = [];
+  const handlers = new Map();
+  piCompactExtension({
+    registerTool: (tool) => tools.push(tool),
+    on: (event, handler) => handlers.set(event, handler),
+    sendMessage: (...args) => messages.push(args),
+  });
+  const calls = [];
+  const { ctx, notifications } = createContext({
+    compact: (options) => calls.push(options),
+  });
+  ctx.isIdle = () => true;
+
+  await tools[0].execute("call-1", {}, undefined, undefined, ctx);
+  calls[0].onError(new Error("provider unavailable"));
+  await tools[0].execute("call-2", {}, undefined, undefined, ctx);
+  await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
+
+  assert.equal(calls.length, 2);
+  assert.equal(messages.length, 1);
+  assert.ok(notifications.some(([text]) => text === "Compaction failed: provider unavailable"));
 });
 
 test("forwards custom instructions unchanged and reports lifecycle notifications", async () => {
@@ -114,7 +176,7 @@ test("forwards custom instructions unchanged and reports lifecycle notifications
   assert.deepEqual(notifications, [["Compaction started.", "info"]]);
 
   calls[0].onComplete();
-  assert.deepEqual(notifications.at(-1), ["Compaction completed.", "info"]);
+  assert.deepEqual(notifications, [["Compaction started.", "info"]]);
 });
 
 test("blocks concurrent compactions and permits another after completion", async () => {

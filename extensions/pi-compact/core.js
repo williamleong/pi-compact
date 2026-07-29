@@ -1,7 +1,13 @@
 export function registerCompactContext(pi, parameters) {
-  let continuationPending = false;
+  let request;
+
+  const clearFinishedRequest = () => {
+    if (request?.sent && request.manualFinished) request = undefined;
+  };
 
   const sendContinuation = () => {
+    if (!request || request.sent) return;
+    request.sent = true;
     pi.sendMessage(
       {
         customType: "pi-compact-continuation",
@@ -11,26 +17,49 @@ export function registerCompactContext(pi, parameters) {
       },
       { deliverAs: "followUp", triggerTurn: true },
     );
+    clearFinishedRequest();
   };
 
-  const continueAfterCompaction = (ctx) => {
-    if (ctx.isIdle()) {
-      sendContinuation();
-      return;
-    }
-    continuationPending = true;
+  const lifecycle = {
+    requested() {
+      if (request) return false;
+      request = { compacted: false, sent: false, manualFinished: false };
+      return true;
+    },
+    manualFinished() {
+      if (!request) return;
+      request.manualFinished = true;
+      clearFinishedRequest();
+    },
+    manualFailed() {
+      if (!request?.compacted) {
+        request = undefined;
+        return false;
+      }
+      request.manualFinished = true;
+      clearFinishedRequest();
+      return true;
+    },
   };
 
-  pi.on("agent_settled", () => {
-    if (!continuationPending) return;
-    continuationPending = false;
-    sendContinuation();
+  pi.on("session_compact", (_event, ctx) => {
+    if (!request || request.compacted) return;
+    request.compacted = true;
+    if (ctx?.hasUI && ctx.ui) ctx.ui.notify("Compaction completed.", "info");
+    if (ctx.isIdle()) sendContinuation();
   });
 
-  pi.registerTool(createCompactContextTool(parameters, continueAfterCompaction));
+  pi.on("agent_settled", () => {
+    if (request?.compacted) sendContinuation();
+  });
+
+  pi.registerTool(createCompactContextTool(parameters, lifecycle));
 }
 
-export function createCompactContextTool(parameters, continueAfterCompaction = () => {}) {
+export function createCompactContextTool(parameters, lifecycle = {}) {
+  const requested = lifecycle.requested ?? (() => true);
+  const manualFinished = lifecycle.manualFinished ?? (() => {});
+  const manualFailed = lifecycle.manualFailed ?? (() => false);
   let compactionInFlight = false;
 
   const notify = (ctx, text, level = "info") => {
@@ -57,6 +86,14 @@ export function createCompactContextTool(parameters, continueAfterCompaction = (
         };
       }
 
+      if (!requested()) {
+        return {
+          content: [{ type: "text", text: "A compaction continuation is still pending." }],
+          details: { started: false, reason: "continuation_pending" },
+          terminate: true,
+        };
+      }
+
       compactionInFlight = true;
       notify(ctx, "Compaction started.");
 
@@ -65,16 +102,18 @@ export function createCompactContextTool(parameters, continueAfterCompaction = (
           customInstructions: params.customInstructions,
           onComplete: () => {
             compactionInFlight = false;
-            notify(ctx, "Compaction completed.");
-            continueAfterCompaction(ctx);
+            manualFinished();
           },
           onError: (error) => {
             compactionInFlight = false;
-            notify(ctx, `Compaction failed: ${error.message}`, "error");
+            if (!manualFailed()) {
+              notify(ctx, `Compaction failed: ${error.message}`, "error");
+            }
           },
         });
       } catch (error) {
         compactionInFlight = false;
+        manualFailed();
         notify(
           ctx,
           `Compaction failed: ${error instanceof Error ? error.message : String(error)}`,
