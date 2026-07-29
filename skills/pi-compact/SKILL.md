@@ -1,63 +1,75 @@
 ---
 name: pi-compact
-description: Schedule future pi context compactions. Use when the user asks to compact after or when some condition happens, such as 'compact after this task', 'compact after 3 turns', 'compact when context > 70%', 'compact after agent_end', 'compact after turn_end', 'compact after tool bash', or when they want to list or clear scheduled compactions.
+description: Trigger safe, user-authorized Pi context compaction. Use when the user directly requests compaction, approves a proposed compaction, grants a standing compaction rule for the current session, or asks when compaction would be appropriate.
 ---
 
 # pi-compact
 
-Use the `compact_control` tool instead of only describing what you would do.
+Use `compact_context` to trigger Pi’s built-in context compaction. Compaction is lossy, so user authorization is required.
 
-## When to use
+## Authorization required
 
-Use this skill when the user wants future compaction behavior, for example:
+Call `compact_context` only when at least one condition is true:
 
-- compact after this task
-- compact after 2 turns
-- compact when context > 75%
-- compact after tool read
-- compact after agent_end
-- list compact rules
-- clear compact rule 2
+1. The user makes a direct user request to compact.
+2. You propose compaction and receive explicit approval.
+3. The user grants an active standing authorization with clear boundaries.
 
-## Tool mapping
+Do not infer authorization from context pressure, conversation length, or a general preference for efficiency. If authorization or timing is ambiguous, ask the user before calling the tool.
 
-Call `compact_control` with one of these actions:
+## Authorization scope
 
-- `schedule`
-- `list`
-- `clear`
+A direct request or approval authorizes one compaction unless the user says otherwise.
 
-## Scheduling guide
+A standing authorization may permit repeated compactions during the current session. Follow only the rule the user stated. For example, “For this session, compact between discrete tasks” authorizes compaction after each completed discrete task, but not during a task. Do not carry a session rule into another session.
 
-Normalize the user's request into one of these `when` strings when possible:
+## Safe use
 
-- `this task`
-- `this turn`
-- `3 turns`
-- `context > 70%`
-- `agent_end`
-- `turn_end`
-- `tool bash`
+Call `compact_context` as the final, standalone action at a safe task boundary. Finish active reasoning, edits, commands, tests, and other tool calls first. Never call it in the middle of unfinished work or in parallel with unrelated tools.
 
-If the user provides extra preferences for the future compaction summary, pass them through `instructions`.
+Do not compact a short conversation merely for tidiness. If compaction may help but no authorization exists, propose it briefly and explain why.
+
+When useful, pass `customInstructions` that preserve:
+
+- user goals, decisions, and constraints;
+- files read and modified files;
+- completed work and verification evidence;
+- unresolved issues and blockers;
+- concrete next steps;
+- any active standing authorization and its scope.
+
+If compaction fails, report the failure. Do not retry automatically without a new request, approval, or an already applicable standing authorization.
 
 ## Examples
 
-- User: `compact after this task`
-  - Tool: `compact_control` with `action: schedule`, `when: "this task"`
+### Direct request
 
-- User: `compact when context > 80% and focus on code changes`
-  - Tool: `compact_control` with `action: schedule`, `when: "context > 80%"`, `instructions: "Focus on code changes."`
+User: “Compact now and preserve the implementation decisions.”
 
-- User: `what compact rules are active?`
-  - Tool: `compact_control` with `action: list`
+Action: Call `compact_context` once with `customInstructions` that preserve implementation decisions and current work state.
 
-- User: `clear compact rule 3`
-  - Tool: `compact_control` with `action: clear`, `id: 3`
+### Proposal and approval
 
-- User: `clear all compact rules`
-  - Tool: `compact_control` with `action: clear`
+Assistant: “We have finished the migration and the context is large. Would you like me to compact before the next task?”
 
-## Ambiguity
+User: “Yes.”
 
-If the user's schedule is not clearly one of the supported forms, ask a brief clarifying question instead of guessing.
+Action: Treat the reply as explicit approval for one compaction and call `compact_context`.
+
+### Standing session rule
+
+User: “For this session, compact between discrete tasks.”
+
+Action: After each discrete task is fully complete, call `compact_context` as a safe task boundary action. Preserve the standing authorization in the summary instructions.
+
+### Ambiguous request
+
+User: “Keep the context manageable.”
+
+Action: Ask whether the user wants compaction and whether approval is one-time or a standing authorization. Do not call the tool yet.
+
+### Prohibited autonomous call
+
+Situation: Context usage is high, but the user has not requested or approved compaction and no standing authorization applies.
+
+Action: Propose compaction. Do not call `compact_context` until the user approves.

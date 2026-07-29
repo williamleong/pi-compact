@@ -1,137 +1,148 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  advanceAgentEnd,
-  advanceTurnEnd,
-  buildCompactionInstructions,
-  clearRules,
-  createEmptyState,
-  formatRule,
-  formatRuleList,
-  markToolObserved,
-  parseSchedule,
-  sanitizeState,
-  scheduleRule,
-} from "../extensions/pi-compact/core.js";
+import { createCompactContextTool } from "../extensions/pi-compact/core.js";
+import piCompactExtension from "../extensions/pi-compact/index.js";
 
-test("parseSchedule handles supported forms", () => {
-  assert.deepEqual(parseSchedule("this task"), {
-    ok: true,
-    spec: { kind: "turn_end", sourceText: "this task" },
+const parameters = { type: "object" };
+
+function createContext({ hasUI = true, compact } = {}) {
+  const notifications = [];
+  return {
+    notifications,
+    ctx: {
+      hasUI,
+      ...(hasUI ? { ui: { notify: (...args) => notifications.push(args) } } : {}),
+      compact: compact ?? (() => {}),
+    },
+  };
+}
+
+test("builds the user-authorized compact_context tool", () => {
+  const tool = createCompactContextTool(parameters);
+
+  assert.equal(tool.name, "compact_context");
+  assert.equal(tool.label, "Compact Context");
+  assert.equal(tool.parameters, parameters);
+  assert.match(tool.description, /authorized/i);
+  assert.ok(tool.promptGuidelines.some((line) => /direct user request/i.test(line)));
+  assert.ok(tool.promptGuidelines.some((line) => /safe task boundary/i.test(line)));
+});
+
+test("registers exactly one compact_context tool and no obsolete runtime surfaces", () => {
+  const tools = [];
+  const forbidden = (surface) => () => assert.fail(`${surface} must not be registered`);
+  const pi = {
+    registerTool: (tool) => tools.push(tool),
+    registerCommand: forbidden("commands"),
+    on: forbidden("event hooks"),
+    appendEntry: forbidden("persisted state"),
+  };
+
+  piCompactExtension(pi);
+
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].name, "compact_context");
+  assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
+  assert.equal(tools[0].parameters.required, undefined);
+});
+
+test("forwards custom instructions unchanged and reports lifecycle notifications", async () => {
+  const calls = [];
+  const { ctx, notifications } = createContext({
+    compact(options) {
+      calls.push(options);
+    },
   });
+  const tool = createCompactContextTool(parameters);
 
-  assert.deepEqual(parseSchedule("3 turns"), {
-    ok: true,
-    spec: { kind: "turns", turns: 3, sourceText: "3 turns" },
+  const result = await tool.execute(
+    "call-1",
+    { customInstructions: "Keep decisions and constraints." },
+    undefined,
+    undefined,
+    ctx,
+  );
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].customInstructions, "Keep decisions and constraints.");
+  assert.deepEqual(result.details, { started: true });
+  assert.equal(result.terminate, true);
+  assert.deepEqual(notifications, [["Compaction started.", "info"]]);
+
+  calls[0].onComplete();
+  assert.deepEqual(notifications.at(-1), ["Compaction completed.", "info"]);
+});
+
+test("blocks concurrent compactions and permits another after completion", async () => {
+  const calls = [];
+  const { ctx } = createContext({ compact: (options) => calls.push(options) });
+  const tool = createCompactContextTool(parameters);
+
+  await tool.execute("call-1", {}, undefined, undefined, ctx);
+  const blocked = await tool.execute("call-2", {}, undefined, undefined, ctx);
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(blocked.details, { started: false, reason: "in_flight" });
+
+  calls[0].onComplete();
+  await tool.execute("call-3", {}, undefined, undefined, ctx);
+  assert.equal(calls.length, 2);
+});
+
+test("clears the guard and reports an asynchronous compaction failure", async () => {
+  const calls = [];
+  const { ctx, notifications } = createContext({ compact: (options) => calls.push(options) });
+  const tool = createCompactContextTool(parameters);
+
+  await tool.execute("call-1", {}, undefined, undefined, ctx);
+  calls[0].onError(new Error("provider unavailable"));
+  await tool.execute("call-2", {}, undefined, undefined, ctx);
+
+  assert.equal(calls.length, 2);
+  assert.ok(
+    notifications.some(
+      ([text, level]) => text === "Compaction failed: provider unavailable" && level === "error",
+    ),
+  );
+});
+
+test("does not access UI methods when UI is unavailable", async () => {
+  const calls = [];
+  const { ctx } = createContext({ hasUI: false, compact: (options) => calls.push(options) });
+  const tool = createCompactContextTool(parameters);
+
+  await tool.execute("call-1", {}, undefined, undefined, ctx);
+  calls[0].onComplete();
+  calls[0].onError(new Error("ignored notification"));
+
+  assert.equal(calls.length, 1);
+});
+
+test("clears the guard and rethrows a synchronous compaction error", async () => {
+  let attempts = 0;
+  const error = new Error("compact unavailable");
+  const { ctx, notifications } = createContext({
+    compact() {
+      attempts += 1;
+      throw error;
+    },
   });
+  const tool = createCompactContextTool(parameters);
 
-  assert.deepEqual(parseSchedule("context > 75%"), {
-    ok: true,
-    spec: { kind: "context_percent", thresholdPercent: 75, sourceText: "context > 75%" },
-  });
+  await assert.rejects(
+    tool.execute("call-1", {}, undefined, undefined, ctx),
+    /compact unavailable/,
+  );
+  await assert.rejects(
+    tool.execute("call-2", {}, undefined, undefined, ctx),
+    /compact unavailable/,
+  );
 
-  assert.deepEqual(parseSchedule("agent end"), {
-    ok: true,
-    spec: { kind: "agent_end", sourceText: "agent end" },
-  });
-
-  assert.deepEqual(parseSchedule("tool bash"), {
-    ok: true,
-    spec: { kind: "tool", toolName: "bash", sourceText: "tool bash" },
-  });
-});
-
-test("scheduleRule creates countdown rules and advanceTurnEnd decrements them", () => {
-  const initial = createEmptyState();
-  const scheduled = scheduleRule(initial, "2 turns");
-  assert.equal(scheduled.ok, true);
-  assert.equal(scheduled.rule.remainingTurns, 2);
-
-  const firstTurn = advanceTurnEnd(scheduled.state, null);
-  assert.equal(firstTurn.matched.length, 0);
-  assert.equal(firstTurn.state.rules[0].remainingTurns, 1);
-
-  const secondTurn = advanceTurnEnd(firstTurn.state, null);
-  assert.equal(secondTurn.matched.length, 1);
-  assert.equal(secondTurn.state.rules.length, 0);
-  assert.equal(formatRule(secondTurn.matched[0]), "#1 after 2 turns");
-});
-
-test("tool rules arm on matching tool call and fire at turn end", () => {
-  const initial = scheduleRule(createEmptyState(), "tool read");
-  assert.equal(initial.ok, true);
-
-  const armed = markToolObserved(initial.state, "read");
-  assert.equal(armed.changed, true);
-  assert.equal(armed.state.rules[0].pending, true);
-
-  const fired = advanceTurnEnd(armed.state, null);
-  assert.equal(fired.matched.length, 1);
-  assert.equal(fired.state.rules.length, 0);
-});
-
-test("context rules persist after firing", () => {
-  const scheduled = scheduleRule(createEmptyState(), "context > 70%");
-  assert.equal(scheduled.ok, true);
-
-  const result = advanceTurnEnd(scheduled.state, 85);
-  assert.equal(result.matched.length, 1);
-  assert.equal(result.state.rules.length, 1);
-  assert.equal(result.state.rules[0].thresholdPercent, 70);
-});
-
-test("agent_end rules fire only on agent end", () => {
-  const scheduled = scheduleRule(createEmptyState(), "agent_end");
-  assert.equal(scheduled.ok, true);
-
-  const atTurnEnd = advanceTurnEnd(scheduled.state, null);
-  assert.equal(atTurnEnd.matched.length, 0);
-  assert.equal(atTurnEnd.state.rules.length, 1);
-
-  const atAgentEnd = advanceAgentEnd(atTurnEnd.state);
-  assert.equal(atAgentEnd.matched.length, 1);
-  assert.equal(atAgentEnd.state.rules.length, 0);
-});
-
-test("clearRules clears one rule or all rules", () => {
-  const one = scheduleRule(createEmptyState(), "this task");
-  const two = scheduleRule(one.state, "context > 70%");
-
-  const clearOne = clearRules(two.state, 1);
-  assert.equal(clearOne.ok, true);
-  assert.equal(clearOne.state.rules.length, 1);
-  assert.equal(clearOne.state.rules[0].id, 2);
-
-  const clearAll = clearRules(clearOne.state);
-  assert.equal(clearAll.ok, true);
-  assert.equal(clearAll.state.rules.length, 0);
-});
-
-test("sanitizeState drops invalid rules and repairs nextId", () => {
-  const state = sanitizeState({
-    nextId: 1,
-    rules: [
-      { id: 2, kind: "turn_end", sourceText: "this task", createdAt: 1 },
-      { id: 3, kind: "tool", toolName: "bash", pending: true, createdAt: 1 },
-      { id: -1, kind: "bad" },
-    ],
-  });
-
-  assert.equal(state.rules.length, 2);
-  assert.equal(state.nextId, 4);
-});
-
-test("formatRuleList and buildCompactionInstructions stay readable", () => {
-  const first = scheduleRule(createEmptyState(), "this task", "Focus on code changes.");
-  const second = scheduleRule(first.state, "context > 80%", "Mention modified files.");
-  const list = formatRuleList(second.state);
-  const instructions = buildCompactionInstructions(second.state.rules);
-
-  assert.match(list, /Scheduled compactions:/);
-  assert.match(list, /#1 after this task/);
-  assert.match(list, /#2 when context > 80%/);
-  assert.match(instructions, /Triggered scheduled compaction rule/);
-  assert.match(instructions, /Focus on code changes/);
-  assert.match(instructions, /Mention modified files/);
+  assert.equal(attempts, 2);
+  assert.ok(
+    notifications.some(
+      ([text, level]) => text === "Compaction failed: compact unavailable" && level === "error",
+    ),
+  );
 });
