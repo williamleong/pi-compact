@@ -46,11 +46,7 @@ test("registers exactly one compact_context tool and its compaction lifecycle ho
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
-  assert.deepEqual(handlers.map(([event]) => event), [
-    "session_shutdown",
-    "session_compact",
-    "agent_settled",
-  ]);
+  assert.deepEqual(handlers.map(([event]) => event), ["session_shutdown", "session_compact"]);
 });
 
 test("drops pending callbacks when the session runtime shuts down", async () => {
@@ -74,13 +70,12 @@ test("drops pending callbacks when the session runtime shuts down", async () => 
 
   calls[0].onError(new Error("cancelled by reload"));
   await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
-  await handlers.get("agent_settled")({}, ctx);
 
   assert.equal(messages.length, 0);
   assert.deepEqual(notifications, [["Compaction started.", "info"]]);
 });
 
-test("waits for the terminating agent turn to settle before continuing", async () => {
+test("queues the continuation before the terminating agent turn settles", async () => {
   const tools = [];
   const messages = [];
   const handlers = new Map();
@@ -97,10 +92,8 @@ test("waits for the terminating agent turn to settle before continuing", async (
   assert.equal(typeof handlers.get("session_compact"), "function");
   await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
   calls[0].onError(new Error("Already compacted"));
-  assert.equal(messages.length, 0);
+  await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
 
-  await handlers.get("agent_settled")();
-  await handlers.get("agent_settled")();
   assert.equal(messages.length, 1);
   assert.match(messages[0][0].content, /compaction completed/i);
   assert.deepEqual(messages[0][1], { deliverAs: "followUp", triggerTurn: true });
@@ -126,7 +119,6 @@ test("continues once when automatic compaction wins the manual race", async () =
   await handlers.get("session_compact")({ reason: "threshold", willRetry: false }, ctx);
   calls[0].onError(new Error("Already compacted"));
   await handlers.get("session_compact")({ reason: "threshold", willRetry: false }, ctx);
-  await handlers.get("agent_settled")();
 
   assert.equal(messages.length, 1);
   assert.match(messages[0][0].content, /compaction completed/i);

@@ -8,7 +8,7 @@
 
 The extension will treat Pi's `session_compact` event as the authoritative success signal. Before invoking `ctx.compact()`, the tool creates one in-memory pending continuation request. The next `session_compact` event consumes that request, regardless of whether manual, threshold, or overflow compaction produced the saved entry.
 
-After consuming the request, the extension sends the hidden continuation message immediately when `ctx.isIdle()` is true. Otherwise, it marks delivery ready and sends exactly once on the next `agent_settled` event. The continuation message retains `triggerTurn: true` and `deliverAs: "followUp"`.
+After consuming the request, the extension immediately queues the hidden continuation with `triggerTurn: true` and `deliverAs: "followUp"`. Queuing it from `session_compact` while the terminating turn is still active ensures Pi sees pending follow-up work before emitting `agent_settled`; waiting for `agent_settled` would create a transient false-idle boundary for lifecycle integrations.
 
 The manual `onComplete` callback no longer triggers continuation. It may clear the in-flight guard, but successful state is established by `session_compact`.
 
@@ -37,10 +37,9 @@ A synchronous exception from `ctx.compact()` remains a genuine failure and is re
 
 Tests will verify:
 
-- `session_compact` is registered alongside `agent_settled`.
+- `session_compact` is the only successful-compaction continuation hook.
 - Automatic compaction can win, followed by manual `onError("Already compacted")`, while continuation is still sent once.
-- A successful event sends immediately when idle.
-- A successful event waits for `agent_settled` when busy.
+- A successful event queues continuation before the terminating turn settles, whether Pi is currently idle or busy.
 - Repeated lifecycle callbacks cannot send duplicate continuations.
 - A genuine error before `session_compact` clears state and permits another request.
 - Existing authorization, custom-instruction forwarding, UI-free operation, and synchronous-error behavior remain intact.

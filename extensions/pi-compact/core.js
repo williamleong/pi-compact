@@ -55,11 +55,7 @@ export function registerCompactContext(pi, parameters) {
     if (!request || request.compacted) return;
     request.compacted = true;
     if (ctx?.hasUI && ctx.ui) ctx.ui.notify("Compaction completed.", "info");
-    if (ctx.isIdle()) sendContinuation();
-  });
-
-  pi.on("agent_settled", () => {
-    if (request?.compacted) sendContinuation();
+    sendContinuation();
   });
 
   pi.registerTool(createCompactContextTool(parameters, lifecycle));
