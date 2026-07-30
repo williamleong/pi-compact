@@ -46,7 +46,38 @@ test("registers exactly one compact_context tool and its compaction lifecycle ho
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
-  assert.deepEqual(handlers.map(([event]) => event), ["session_compact", "agent_settled"]);
+  assert.deepEqual(handlers.map(([event]) => event), [
+    "session_shutdown",
+    "session_compact",
+    "agent_settled",
+  ]);
+});
+
+test("drops pending callbacks when the session runtime shuts down", async () => {
+  const tools = [];
+  const messages = [];
+  const handlers = new Map();
+  piCompactExtension({
+    registerTool: (tool) => tools.push(tool),
+    on: (event, handler) => handlers.set(event, handler),
+    sendMessage: (...args) => messages.push(args),
+  });
+  const calls = [];
+  const { ctx, notifications } = createContext({
+    compact: (options) => calls.push(options),
+  });
+  ctx.isIdle = () => false;
+
+  await tools[0].execute("call-1", {}, undefined, undefined, ctx);
+  assert.equal(typeof handlers.get("session_shutdown"), "function");
+  await handlers.get("session_shutdown")({ reason: "reload" }, ctx);
+
+  calls[0].onError(new Error("cancelled by reload"));
+  await handlers.get("session_compact")({ reason: "manual", willRetry: false }, ctx);
+  await handlers.get("agent_settled")({}, ctx);
+
+  assert.equal(messages.length, 0);
+  assert.deepEqual(notifications, [["Compaction started.", "info"]]);
 });
 
 test("waits for the terminating agent turn to settle before continuing", async () => {

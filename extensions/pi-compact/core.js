@@ -1,4 +1,5 @@
 export function registerCompactContext(pi, parameters) {
+  let active = true;
   let request;
 
   const clearFinishedRequest = () => {
@@ -6,7 +7,7 @@ export function registerCompactContext(pi, parameters) {
   };
 
   const sendContinuation = () => {
-    if (!request || request.sent) return;
+    if (!active || !request || request.sent) return;
     request.sent = true;
     pi.sendMessage(
       {
@@ -21,6 +22,9 @@ export function registerCompactContext(pi, parameters) {
   };
 
   const lifecycle = {
+    isActive() {
+      return active;
+    },
     requested() {
       if (request) return false;
       request = { compacted: false, sent: false, manualFinished: false };
@@ -42,6 +46,11 @@ export function registerCompactContext(pi, parameters) {
     },
   };
 
+  pi.on("session_shutdown", () => {
+    active = false;
+    request = undefined;
+  });
+
   pi.on("session_compact", (_event, ctx) => {
     if (!request || request.compacted) return;
     request.compacted = true;
@@ -57,13 +66,14 @@ export function registerCompactContext(pi, parameters) {
 }
 
 export function createCompactContextTool(parameters, lifecycle = {}) {
+  const isActive = lifecycle.isActive ?? (() => true);
   const requested = lifecycle.requested ?? (() => true);
   const manualFinished = lifecycle.manualFinished ?? (() => {});
   const manualFailed = lifecycle.manualFailed ?? (() => false);
   let compactionInFlight = false;
 
   const notify = (ctx, text, level = "info") => {
-    if (ctx?.hasUI && ctx.ui) ctx.ui.notify(text, level);
+    if (isActive() && ctx?.hasUI && ctx.ui) ctx.ui.notify(text, level);
   };
 
   return {
@@ -106,6 +116,7 @@ export function createCompactContextTool(parameters, lifecycle = {}) {
           },
           onError: (error) => {
             compactionInFlight = false;
+            if (!isActive()) return;
             if (!manualFailed()) {
               notify(ctx, `Compaction failed: ${error.message}`, "error");
             }
