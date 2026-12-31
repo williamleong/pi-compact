@@ -17,6 +17,9 @@ test("skill requires authorization and safe compaction boundaries", async () => 
     "ask",
     "modified files",
     "unresolved issues",
+    "70%",
+    "own judgment",
+    "not to compact",
   ]) {
     assert.ok(skill.includes(phrase), `skill must include: ${phrase}`);
   }
@@ -24,11 +27,8 @@ test("skill requires authorization and safe compaction boundaries", async () => 
   assert.doesNotMatch(skill, /compact_control|context >|after \d+ turns|compact-after/);
 });
 
-test("README and package metadata describe only user-authorized compaction", async () => {
+test("README describes when the agent may compact", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-  const pkg = JSON.parse(
-    await readFile(new URL("../package.json", import.meta.url), "utf8"),
-  );
 
   assert.match(readme, /compact_context/);
   assert.match(readme, /direct request/i);
@@ -39,5 +39,5 @@ test("README and package metadata describe only user-authorized compaction", asy
     readme,
     /compact_control|compact-after|compact-rules|compact-clear|context >|after N turns/i,
   );
-  assert.match(pkg.description, /user-authorized/i);
+  assert.match(readme, /70%/);
 });

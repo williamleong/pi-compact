@@ -1,7 +1,7 @@
 {
   "name": "pi-compact",
   "version": "0.1.0",
-  "description": "Pi package for user-authorized context compaction through an agent tool and policy skill.",
+  "description": "Pi package that lets the agent compact context on request, or on its own judgment when usage is high.",
   "private": true,
   "type": "module",
   "license": "MIT",
