@@ -47,7 +47,7 @@ test("registers exactly one compact_context tool and its compaction lifecycle ho
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
-  assert.deepEqual(handlers.map(([event]) => event), ["session_shutdown", "session_compact", "turn_end"]);
+  assert.deepEqual(handlers.map(([event]) => event), ["session_shutdown", "session_compact", "session_start", "turn_end"]);
 });
 
 test("drops pending callbacks when the session runtime shuts down", async () => {
@@ -288,6 +288,11 @@ function createUsageSession() {
   return {
     ctx,
     tool: tools[0],
+    start: (branch) =>
+      handlers.get("session_start")(
+        { type: "session_start", reason: "resume" },
+        { ...ctx, sessionManager: { getBranch: () => branch } },
+      ),
     async endTurn(percent, { outcome = "completed", entries = [] } = {}) {
       ctx.getContextUsage = () => percent === undefined ? undefined : { percent };
       return handlers.get("turn_end")({ type: "turn_end", outcome, entries }, ctx);
@@ -306,7 +311,8 @@ test("offers compaction once when context usage passes 70%", async () => {
   assert.equal(result.entries[0], earlier);
   assert.equal(result.entries[1].type, "custom_message");
   assert.equal(result.entries[1].display, false);
-  assert.match(result.entries[1].content, /71%/);
+  assert.match(result.entries[1].content, /passed 70%.*71\.4%/);
+  assert.match(result.entries[1].content, /until the next compaction/i);
   assert.match(result.entries[1].content, /may compact/i);
   assert.equal(result.continue, undefined, "must not start another turn");
 
@@ -342,7 +348,25 @@ test("defers the offer past a failed turn", async () => {
 test("does not offer compaction while one is already requested", async () => {
   const session = createUsageSession();
 
+  let compaction;
+  session.ctx.compact = (options) => (compaction = options);
   await session.tool.execute("call-1", {}, undefined, undefined, session.ctx);
 
   assert.equal(await session.endTurn(75), undefined);
+  compaction.onError(new Error("provider unavailable"));
+  assert.ok(await session.endTurn(75), "the offer is deferred, not dropped");
+});
+
+test("does not repeat the offer when a session is reloaded or resumed", async () => {
+  const original = createUsageSession();
+  const [notice] = (await original.endTurn(75)).entries;
+  const reply = { type: "message" };
+
+  const resumed = createUsageSession();
+  await resumed.start([reply, notice, reply]);
+  assert.equal(await resumed.endTurn(76), undefined);
+
+  const compacted = createUsageSession();
+  await compacted.start([notice, { type: "compaction" }, reply]);
+  assert.ok(await compacted.endTurn(76));
 });

@@ -1,5 +1,6 @@
 // Matches the usage at which Pi's footer turns yellow.
 const SUGGEST_ABOVE_PERCENT = 70;
+const SUGGESTION_TYPE = "pi-compact-suggestion";
 
 export function registerCompactContext(pi, parameters) {
   let active = true;
@@ -62,6 +63,14 @@ export function registerCompactContext(pi, parameters) {
     sendContinuation();
   });
 
+  // A reload or resume must not repeat a notice the session already has.
+  pi.on("session_start", (_event, ctx) => {
+    const latest = ctx.sessionManager
+      .getBranch()
+      .findLast((entry) => entry.type === "compaction" || entry.customType === SUGGESTION_TYPE);
+    suggested = latest?.customType === SUGGESTION_TYPE;
+  });
+
   pi.on("turn_end", (event, ctx) => {
     const percent = ctx.getContextUsage()?.percent;
     // Usage is unknown between a compaction and the next response.
@@ -77,8 +86,8 @@ export function registerCompactContext(pi, parameters) {
         ...event.entries,
         {
           type: "custom_message",
-          customType: "pi-compact-suggestion",
-          content: `Context usage is now ${Math.round(percent)}%. You may compact with compact_context without asking, if and when you judge it useful. A natural break where the earlier detail is no longer needed is usually a good time. Carrying on without compacting is also fine. This is a notice, not a user request; do not reply to it.`,
+          customType: SUGGESTION_TYPE,
+          content: `Context usage has passed ${SUGGEST_ABOVE_PERCENT}% (now ${percent.toFixed(1)}%). Until the next compaction, or until usage drops back to ${SUGGEST_ABOVE_PERCENT}%, you may compact with compact_context without asking, if and when you judge it useful. A natural break where the earlier detail is no longer needed is usually a good time. Carrying on without compacting is also fine. This is a notice, not a user request; do not reply to it.`,
           display: false,
         },
       ],
@@ -105,7 +114,7 @@ export function createCompactContextTool(parameters, lifecycle = {}) {
     description: "Trigger Pi context compaction when the user has authorized it, or on your own judgment after a notice that context usage is above 70%.",
     promptSnippet: "Compact context when the user authorizes it, or at your discretion above 70% usage",
     promptGuidelines: [
-      "Use compact_context after a direct user request, explicit approval, or an active standing authorization. Once a notice says context usage is above 70%, you may also use it on your own judgment; not compacting is equally fine.",
+      "Use compact_context after a direct user request, explicit approval, or an active standing authorization. Once a notice says context usage is above 70%, you may also use it on your own judgment, until the next compaction or until usage drops back to 70%; not compacting is equally fine.",
       "Never use compact_context when the user has asked you not to compact.",
       "Call compact_context as a final standalone action at a safe task boundary, not during unfinished work.",
     ],

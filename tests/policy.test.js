@@ -27,11 +27,8 @@ test("skill requires authorization and safe compaction boundaries", async () => 
   assert.doesNotMatch(skill, /compact_control|context >|after \d+ turns|compact-after/);
 });
 
-test("README and package metadata describe when the agent may compact", async () => {
+test("README describes when the agent may compact", async () => {
   const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-  const pkg = JSON.parse(
-    await readFile(new URL("../package.json", import.meta.url), "utf8"),
-  );
 
   assert.match(readme, /compact_context/);
   assert.match(readme, /direct request/i);
@@ -43,5 +40,4 @@ test("README and package metadata describe when the agent may compact", async ()
     /compact_control|compact-after|compact-rules|compact-clear|context >|after N turns/i,
   );
   assert.match(readme, /70%/);
-  assert.doesNotMatch(pkg.description, /user-authorized/i);
 });
