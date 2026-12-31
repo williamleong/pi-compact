@@ -57,19 +57,22 @@ export function registerCompactContext(pi, parameters) {
   });
 
   pi.on("session_compact", (_event, ctx) => {
+    suggested = false;
     if (!request || request.compacted) return;
     request.compacted = true;
     if (ctx?.hasUI && ctx.ui) ctx.ui.notify("Compaction completed.", "info");
     sendContinuation();
   });
 
-  // A reload or resume must not repeat a notice the session already has.
-  pi.on("session_start", (_event, ctx) => {
+  // A reload, resume or branch switch must not repeat a notice the branch already has.
+  const restoreSuggested = (_event, ctx) => {
     const latest = ctx.sessionManager
       .getBranch()
       .findLast((entry) => entry.type === "compaction" || entry.customType === SUGGESTION_TYPE);
     suggested = latest?.customType === SUGGESTION_TYPE;
-  });
+  };
+  pi.on("session_start", restoreSuggested);
+  pi.on("session_tree", restoreSuggested);
 
   pi.on("turn_end", (event, ctx) => {
     const percent = ctx.getContextUsage()?.percent;

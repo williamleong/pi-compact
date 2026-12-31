@@ -31,7 +31,7 @@ The agent may compact after:
 - a standing authorization with clear boundaries; or
 - context usage passes 70%, if the agent judges it useful.
 
-The last case is a suggestion. When usage passes 70%, the point where Pi’s footer turns yellow, the extension tells the agent once that it may compact. The agent decides whether and when, and carrying on is fine. The notice does not start a turn, and it repeats only if usage drops and passes 70% again. To opt out, tell the agent not to compact.
+The last case is a suggestion. When usage passes 70%, the point where Pi’s footer turns yellow, the extension tells the agent once that it may compact. The agent decides whether and when, and carrying on is fine. The notice does not start a turn, and it repeats only if usage is above 70% again after a compaction or a drop. To opt out, tell the agent not to compact.
 
 A direct request or approval authorizes one compaction by default. A standing authorization can cover repeated compactions during the current session, such as:
 

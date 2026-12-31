@@ -47,7 +47,13 @@ test("registers exactly one compact_context tool and its compaction lifecycle ho
   assert.equal(tools[0].name, "compact_context");
   assert.deepEqual(Object.keys(tools[0].parameters.properties), ["customInstructions"]);
   assert.equal(tools[0].parameters.required, undefined);
-  assert.deepEqual(handlers.map(([event]) => event), ["session_shutdown", "session_compact", "session_start", "turn_end"]);
+  assert.deepEqual(handlers.map(([event]) => event), [
+    "session_shutdown",
+    "session_compact",
+    "session_start",
+    "session_tree",
+    "turn_end",
+  ]);
 });
 
 test("drops pending callbacks when the session runtime shuts down", async () => {
@@ -293,6 +299,12 @@ function createUsageSession() {
         { type: "session_start", reason: "resume" },
         { ...ctx, sessionManager: { getBranch: () => branch } },
       ),
+    switchBranch: (branch) =>
+      handlers.get("session_tree")(
+        { type: "session_tree" },
+        { ...ctx, sessionManager: { getBranch: () => branch } },
+      ),
+    compacted: () => handlers.get("session_compact")({ reason: "threshold", willRetry: false }, ctx),
     async endTurn(percent, { outcome = "completed", entries = [] } = {}) {
       ctx.getContextUsage = () => percent === undefined ? undefined : { percent };
       return handlers.get("turn_end")({ type: "turn_end", outcome, entries }, ctx);
@@ -320,14 +332,33 @@ test("offers compaction once when context usage passes 70%", async () => {
   assert.equal(await session.endTurn(95), undefined);
 });
 
-test("offers compaction again only after usage has dropped", async () => {
+test("offers compaction again after usage has dropped", async () => {
   const session = createUsageSession();
 
   assert.ok(await session.endTurn(75));
-  assert.equal(await session.endTurn(null), undefined);
-  assert.equal(await session.endTurn(76), undefined);
   assert.equal(await session.endTurn(10), undefined);
   assert.ok(await session.endTurn(72));
+});
+
+test("renews the expired offer when a compaction leaves usage above 70%", async () => {
+  const session = createUsageSession();
+
+  assert.ok(await session.endTurn(75));
+  await session.compacted();
+  assert.equal(await session.endTurn(null), undefined);
+  assert.ok(await session.endTurn(76));
+  assert.equal(await session.endTurn(77), undefined);
+});
+
+test("follows the current branch after /tree navigation", async () => {
+  const session = createUsageSession();
+  const [notice] = (await session.endTurn(75)).entries;
+
+  await session.switchBranch([{ type: "message" }]);
+  assert.ok(await session.endTurn(75));
+  await session.switchBranch([{ type: "message" }]);
+  await session.switchBranch([notice]);
+  assert.equal(await session.endTurn(75), undefined);
 });
 
 test("stays silent when usage is unknown", async () => {

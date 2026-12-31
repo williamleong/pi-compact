@@ -22,7 +22,7 @@ At or below 70%, do not infer authorization from conversation length or a genera
 
 ## Above 70%: your own judgment
 
-The extension sends one hidden notice when usage passes 70%, and another only if usage drops and passes 70% again. The notice gives permission, not an instruction. It expires at the next compaction or once usage drops back to 70%, so ignore an older notice that is still in context after a compaction. Whether and when to compact is up to you, and you need not explain a decision to carry on. Pi's automatic compaction, when enabled, still covers the context limit, so waiting is safe.
+The extension sends one hidden notice when usage passes 70%, and another only if usage is above 70% again after a compaction or a drop. The notice gives permission, not an instruction. It expires at the next compaction or once usage drops back to 70%, so ignore an older notice that is still in context after a compaction. Whether and when to compact is up to you, and you need not explain a decision to carry on. Pi's automatic compaction, when enabled, still covers the context limit, so waiting is safe.
 
 Reasons to compact:
 
