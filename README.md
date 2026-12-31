@@ -1,6 +1,6 @@
 # pi-compact
 
-`pi-compact` lets an agent trigger Pi’s built-in context compaction after the user authorizes it. It provides a minimal tool for the mechanism and a skill for safe-use policy.
+`pi-compact` lets an agent trigger Pi’s built-in context compaction when the user authorizes it, or on its own judgment once context usage passes 70%. It provides a minimal tool for the mechanism and a skill for safe-use policy.
 
 ## Install
 
@@ -18,16 +18,20 @@ Then reload Pi:
 
 - tool: `compact_context`
 - skill: `pi-compact`
+- a hidden notice to the agent when context usage passes 70%
 
 The tool invokes Pi’s compaction function and accepts optional instructions for the generated summary. The skill tells the agent when it may use the tool.
 
-## Authorization
+## When the agent may compact
 
-The agent may compact only after:
+The agent may compact after:
 
 - a direct request from the user;
-- the user’s explicit approval of an agent proposal; or
-- a standing authorization with clear boundaries.
+- the user’s explicit approval of an agent proposal;
+- a standing authorization with clear boundaries; or
+- context usage passes 70%, if the agent judges it useful.
+
+The last case is a suggestion. When usage passes 70%, the point where Pi’s footer turns yellow, the extension tells the agent once that it may compact. The agent decides whether and when, and carrying on is fine. The notice does not start a turn, and it repeats only if usage drops and passes 70% again. To opt out, tell the agent not to compact.
 
 A direct request or approval authorizes one compaction by default. A standing authorization can cover repeated compactions during the current session, such as:
 
